@@ -79,7 +79,11 @@ main{flex:1; overflow-y:auto; overflow-anchor:none;
   padding:8px 10px calc(24px + env(safe-area-inset-bottom));
   padding-left:calc(10px + env(safe-area-inset-left)); padding-right:calc(10px + env(safe-area-inset-right))}
 .card{background:var(--panel); border:1px solid var(--border); border-radius:10px;
-  padding:4px 8px 4px 10px; margin-bottom:6px}
+  padding:4px 8px 4px 62px; margin-bottom:6px; position:relative}
+.card>.entry-visibility{position:absolute; left:8px; top:50%; transform:translateY(-50%);
+  width:44px; height:44px; font-size:11px; padding:2px; margin:0}
+.statusline{justify-content:space-between; flex-wrap:wrap}
+.statusline #visibilitymode{padding:6px 9px; min-height:32px; border-radius:9px}
 .r1{display:flex; align-items:center; gap:6px; min-height:26px}
 .r2{display:flex; align-items:center; gap:6px; min-height:28px}
 .badge{font-size:10.5px; font-weight:700; padding:1px 6px; border-radius:5px; white-space:nowrap; flex:none}
@@ -212,6 +216,26 @@ textarea{width:100%; min-height:150px; background:var(--bg); border:1px solid va
 .note code{background:var(--accent-soft); color:var(--accent); padding:1px 6px; border-radius:5px}
 .htab td{padding:3px 10px 3px 0; vertical-align:top; font-size:12.5px; line-height:1.7}
 .htab code{background:var(--accent-soft); color:var(--accent); padding:1px 6px; border-radius:5px; font-size:11.5px}
+.entry-visibility{box-sizing:border-box; font:inherit; font-size:12px; font-weight:600;
+  border:1px solid var(--border); border-radius:8px; background:var(--bg); color:var(--muted);
+  cursor:pointer; touch-action:manipulation; user-select:none; -webkit-user-select:none; line-height:1.25}
+.entry-visibility[data-level="1"]{color:var(--accent); border-color:var(--accent); background:var(--accent-soft)}
+.entry-visibility[data-level="2"]{color:var(--miss); border-color:var(--miss); background:var(--panel)}
+.entry-visibility:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+.visibility-filter{display:inline-flex; flex-shrink:0; align-items:center; gap:6px; white-space:nowrap;
+  color:var(--muted); font-size:12px}
+#visibilitymode{max-width:none; font-size:12px}
+.visibility-notice[hidden]{display:none}
+.visibility-notice{position:fixed; z-index:20; left:50%; bottom:calc(12px + env(safe-area-inset-bottom));
+  transform:translateX(-50%); display:flex; align-items:center; gap:8px; box-sizing:border-box;
+  padding:5px 8px 5px 12px; max-width:calc(100% - 20px); width:max-content;
+  background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:12px;
+  box-shadow:0 4px 18px #0004; font-size:12px}
+#visibilitymessage{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.visibility-notice button{flex:none; cursor:pointer; touch-action:manipulation; border-radius:8px;
+  border:1px solid var(--border); background:var(--bg); color:var(--accent); font-size:13px; height:40px; padding:0 10px}
+.visibility-notice button:disabled{opacity:.4}
+#visibilitydismiss{color:var(--muted); font-size:19px; padding:0 10px}
 
 </style>
 </head>
@@ -245,12 +269,20 @@ textarea{width:100%; min-height:150px; background:var(--bg); border:1px solid va
       <option value="missasc">間違い少ない順</option>
     </select>
   </div>
-  <div class="statusline"><span id="count"></span></div>
+  <div class="statusline"><span id="count"></span>
+    <label class="visibility-filter">一覧 <select class="chip" id="visibilitymode" aria-label="一覧の非表示条件">
+      <option value="all">全部表示</option><option value="hide-strong">強だけ隠す</option><option value="hide-both">両方隠す</option>
+    </select></label>
+  </div>
 </header>
 <main id="main">
   <div id="list"></div>
   <div class="empty" id="empty" style="display:none">該当する項目がありません</div>
 </main>
+<div id="visibilitynotice" class="visibility-notice" hidden>
+  <span id="visibilitymessage" role="status" aria-live="polite"></span>
+  <button id="visibilityundo" type="button">戻す</button><button id="visibilitydismiss" type="button" aria-label="通知を閉じる">×</button>
+</div>
 <div class="ovl" id="ovl">
   <div class="sheet">
     <div class="sh-h"><span class="tt"><span class="sh-t" id="sh-t"></span><span class="sh-s" id="sh-s"></span></span>
@@ -664,6 +696,7 @@ var DATA=[], dsMeta=null;
 var marks={}, miss={}, groups=[], gm={}, edits={}, GS=null;
 var custom=[], customSeq=0, BOOK=[];   /* custom=自分で追加した単語、BOOK=本の単語 */
 var masks={};                          /* 隠す場所の指定 */
+var entryVisibility={}, visibilityMode='all', IS_MOBILE_VIEW=true;
 var filter='all', andMode=false, markOnly=false, sortMode='def', gFilter='';
 var GCOLORS=['#ef4444','#f59e0b','#eab308','#22c55e','#06b6d4','#3b82f6','#8b5cf6','#ec4899'];
 var filtered=[], rendered=0, CHUNK=120, gPickId=null, dlgId=null, gDlgFilter='', sheetMode='';
@@ -685,7 +718,7 @@ var listEl=document.getElementById('list'), emptyEl=document.getElementById('emp
 /* ================= 保存 ================= */
 function payload(){ var a=[]; for(var k in marks) if(marks[k]) a.push(String(k));
   return {v:1, ts:Date.now(), marks:a, miss:miss, groups:groups, gm:gm, edits:edits,
-          custom:custom, customSeq:customSeq, masks:masks}; }
+          custom:custom, customSeq:customSeq, masks:masks, entryVisibility:entryVisibility}; }
 function persist(){
   var p=payload();
   lsSet('marks', JSON.stringify(p.marks)); lsSet('miss', JSON.stringify(p.miss));
@@ -693,6 +726,7 @@ function persist(){
   lsSet('edits', JSON.stringify(p.edits));
   lsSet('custom', JSON.stringify(p.custom)); lsSet('customSeq', String(p.customSeq));
   lsSet('masks', JSON.stringify(p.masks));
+  lsSet('entryVisibility',JSON.stringify(p.entryVisibility));
   lsSet('ts', String(p.ts)); GS=null; GIDX=null;
 }
 function loadState(){
@@ -704,6 +738,7 @@ function loadState(){
   try{ custom=JSON.parse(lsGet('custom','[]'))||[]; }catch(e){ custom=[]; }
   customSeq=parseInt(lsGet('customSeq','0'),10)||0;
   try{ masks=JSON.parse(lsGet('masks','{}'))||{}; }catch(e){ masks={}; }
+  try{ entryVisibility=cleanVisibility(JSON.parse(lsGet('entryVisibility','{}'))); }catch(e){ entryVisibility={}; }
   fixSeq();
 }
 function fixSeq(){ for(var i=0;i<custom.length;i++) if((custom[i].k||0)>customSeq) customSeq=custom[i].k; }
@@ -790,7 +825,7 @@ function deleteCustom(id){
   if(!confirm('「'+r.en+'」を削除します。\n★・間違いの記録・グループからも消えます。元に戻せません。')) return false;
   clearTimeout(editTimer); editTimer=null;
   custom=custom.filter(function(c){ return c.id!==id; });
-  delete marks[id]; delete miss[id]; delete gm[id]; delete edits[id]; delete masks[id];
+  delete marks[id]; delete miss[id]; delete gm[id]; delete edits[id]; delete masks[id]; delete entryVisibility[id];
   dlgId=null;
   rebuildData(); persist(); refreshGroupSel(); updateSub();
   listDirty=true; closeSheet();
@@ -911,7 +946,7 @@ function card(r, needles){
       : (IS_SOKU
         ? '<span class="badge '+r.t+'">'+r.t+' '+r.no+'</span>'
         : '<span class="badge num">'+r.no+'</span>'+(r.s?'<span class="shin">新</span>':''));
-  return '<div class="card" data-id="'+r.id+'">'
+  return '<div class="card" data-id="'+r.id+'">'+visibilityButton(r.id,true)
    + '<div class="r1">'+badge+'<span class="gdots">'+dots+'</span>'
    + (HAS_TTS ? '<button class="spk" data-act="speak" aria-label="発音を聞く">'+SPK_SVG+'</button>' : '')
    + '<span class="en">'+renderText(r.en,needles,hideRanges(r,'en'),r.id+'|en')+'</span>'
@@ -956,6 +991,7 @@ function computeFiltered(){
       if(!hit) continue;
     }
     if(!passFilter(r)) continue;
+    if(!passesVisibility(r.id)) continue;
     total++;
     var res=matchEntry(r, raw, andMode);
     if(!res.ok) continue;
@@ -967,7 +1003,8 @@ function computeFiltered(){
 function viewItems(){ return listEl; }
 function viewIds(){ return filtered.map(function(r){return String(r.id);}); }
 /* PC・iPhone共通：条件ごとの読書位置。学習記録とは独立して保存する。 */
-var viewTimer=null, activeView=null, activeViewKey=null;
+var viewTimer=null, activeView=null, activeViewKey=null, viewGeneration=0;
+var stableViewPosition=null, stableViewKey=null;
 var viewBook=(function(){
   try{
     var b=JSON.parse(lsGet('viewPositions','null'));
@@ -976,9 +1013,14 @@ var viewBook=(function(){
   return {v:1, last:null, positions:{}};
 })();
 function viewControls(){
-  return {q:qEl.value, f:filter, m:markOnly?1:0, g:gFilter, s:sortMode, a:andMode?1:0};
+  return {q:qEl.value, f:filter, m:markOnly?1:0, g:gFilter, s:sortMode, a:andMode?1:0, h:visibilityMode};
 }
-function viewKey(v){ return JSON.stringify([v.q.trim(),v.f,v.m,v.g,v.s,v.a]); }
+function viewKey(v){
+  var parts=[v.q.trim(),v.f,v.m,v.g,v.s,v.a];
+  // 「全部表示」は従来のキーを維持し、アップデート前の位置を引き継ぐ。
+  if(v.h && v.h!=='all') parts.push(v.h);
+  return JSON.stringify(parts);
+}
 function viewRows(){ return viewItems().children; }
 function viewTop(){
   var top=mainEl.getBoundingClientRect().top;
@@ -1001,7 +1043,20 @@ function viewPosition(){
 }
 function rememberView(){
   if(!activeViewKey || !DATA.length) return;
+  // 操作していないのに折り返し・ヘッダーの高さだけ変わった場合も、同じ項目を保つ。
+  if(stableViewPosition && stableViewKey===activeViewKey && stableViewPosition.id!=null
+      && Math.abs(mainEl.scrollTop-stableViewPosition.top)<1){
+    var rows=viewRows(), anchor=null;
+    for(var i=0;i<rows.length;i++){
+      if(rows[i].getAttribute('data-id')===String(stableViewPosition.id)){anchor=rows[i];break;}
+    }
+    if(anchor){
+      var shift=anchor.getBoundingClientRect().top-viewTop()-stableViewPosition.off;
+      if(Math.abs(shift)>1) mainEl.scrollTop+=shift;
+    }
+  }
   var p=viewPosition(); p.at=Date.now();
+  stableViewPosition=p; stableViewKey=activeViewKey;
   viewBook.positions[activeViewKey]=p;
   viewBook.last=Object.assign({},activeView,p);
 }
@@ -1022,13 +1077,13 @@ function saveView(){
 }
 function scheduleSaveView(){ clearTimeout(viewTimer); viewTimer=setTimeout(saveView,150); }
 function viewBegin(opts){
-  var previous=viewPosition(), ids=viewIds();
   rememberView();
+  var previous=viewPosition(), ids=viewIds();
   var state=viewControls(), key=viewKey(state), saved=viewBook.positions[key];
   // 同じ条件の再描画は現在位置を保ち、条件を戻したときはその条件の保存位置を使う。
   var target=opts.anchor || (key!==activeViewKey && saved ? saved : previous);
   if(opts.anchor && opts.top!=null) target=Object.assign({},target,{top:opts.top});
-  return {state:state,key:key,target:target,previous:previous,ids:ids};
+  return {state:state,key:key,target:target,previous:previous,ids:ids,generation:++viewGeneration};
 }
 function viewResolve(plan, ids){
   var target=plan.target||{}, index=-1;
@@ -1053,6 +1108,18 @@ function viewFinish(plan, position){
   activeView=plan.state; activeViewKey=plan.key;
   // 条件変更直後に閉じても復元できるよう、スクロールの停止を待たず保存する。
   saveView();
+  // 初回の日本語フォント確定で折り返しが変わっても、保存した項目の位置を保つ。
+  if(document.fonts && document.fonts.status==='loading'){
+    var restoredTop=mainEl.scrollTop;
+    document.fonts.ready.then(function(){requestAnimationFrame(function(){
+      if(plan.generation!==viewGeneration || Math.abs(mainEl.scrollTop-restoredTop)>1) return;
+      if(position.index>=0 && viewRows()[position.index]){
+        var row=viewRows()[position.index];
+        mainEl.scrollTop+=(row.getBoundingClientRect().top-viewTop())-position.off;
+        saveView();
+      }
+    });});
+  }
 }
 function loadView(){
   var v=viewBook.last;
@@ -1068,6 +1135,7 @@ function loadView(){
     sortMode=v.s;sortSel.value=sortMode;
   }
   if(v.a!==undefined) andMode=!!v.a;
+  if(['all','hide-strong','hide-both'].indexOf(v.h)>=0) visibilityMode=v.h;
   andBtn.textContent='順不同 '+(andMode?'ON':'OFF');andBtn.classList.toggle('active',andMode);
   return v;
 }
@@ -1076,6 +1144,87 @@ mainEl.addEventListener('scroll',scheduleSaveView,{passive:true});
 window.addEventListener('pagehide',saveView);
 document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden') saveView();});
 if('scrollRestoration' in history) history.scrollRestoration='manual';
+
+/* 項目ごとの表示段階。英語や訳を伏せる赤シートとは独立した設定。 */
+var VISIBILITY_LABELS=['表示','非表示','非表示・強'];
+var visibilitySelect=document.getElementById('visibilitymode');
+var visibilityUndoStack=[], visibilityNoticeTimer=null, visibilityLockUntil=0;
+function cleanVisibility(value){
+  var out={};
+  if(value && typeof value==='object' && !Array.isArray(value)){
+    Object.keys(value).forEach(function(id){
+      if(value[id]===1 || value[id]===2) out[id]=value[id];
+    });
+  }
+  return out;
+}
+function entryLevel(id){ return entryVisibility[id]===2?2:(entryVisibility[id]===1?1:0); }
+function passesVisibility(id){
+  var level=entryLevel(id);
+  return visibilityMode==='hide-both'?level===0:(visibilityMode==='hide-strong'?level!==2:true);
+}
+function visibilityButton(id,compact){
+  var level=entryLevel(id), label=VISIBILITY_LABELS[level];
+  var text=compact && level===2?'非表示<br>強':label;
+  return '<button type="button" class="entry-visibility" data-entry-visibility="'+id+'" data-level="'+level+'"'
+    +' title="現在：'+label+'。押すと'+VISIBILITY_LABELS[(level+1)%3]+'に変更"'
+    +' aria-label="現在：'+label+'。押すと'+VISIBILITY_LABELS[(level+1)%3]+'に変更">'+text+'</button>';
+}
+function refreshVisibilityMode(){
+  if(['all','hide-strong','hide-both'].indexOf(visibilityMode)<0) visibilityMode='all';
+  visibilitySelect.value=visibilityMode;
+}
+function showVisibilityNotice(id,message){
+  var box=document.getElementById('visibilitynotice'), r=BYID[id];
+  document.getElementById('visibilitymessage').textContent=(r?r.en:'項目')+' → '+message;
+  document.getElementById('visibilityundo').disabled=!visibilityUndoStack.length;
+  box.hidden=false;
+  clearTimeout(visibilityNoticeTimer);
+  visibilityNoticeTimer=setTimeout(function(){box.hidden=true;},8000);
+}
+function changeEntryVisibility(id,event){
+  if(!BYID[id] || Date.now()<visibilityLockUntil || (event && event.detail>1)) return;
+  var previous=entryLevel(id), next=(previous+1)%3;
+  visibilityUndoStack.push({id:id,level:previous});
+  if(visibilityUndoStack.length>50) visibilityUndoStack.shift();
+  if(next) entryVisibility[id]=next; else delete entryVisibility[id];
+  persist();
+  if(!passesVisibility(id)){
+    // 消えた位置に来た次の項目を、同じ連打で変更してしまうのを防ぐ。
+    render({keep:true});
+    visibilityLockUntil=Date.now()+350;
+  }else{
+    // 表示中はボタンだけ更新。連続操作でも一覧・操作対象が動かない。
+    var buttons=document.querySelectorAll('[data-entry-visibility]');
+    buttons.forEach(function(b){
+      if(b.getAttribute('data-entry-visibility')!==String(id)) return;
+      var label=VISIBILITY_LABELS[next];
+      b.dataset.level=String(next);
+      b.innerHTML=(IS_MOBILE_VIEW && next===2)?'非表示<br>強':label;
+      b.title='現在：'+label+'。押すと'+VISIBILITY_LABELS[(next+1)%3]+'に変更';
+      b.setAttribute('aria-label',b.title);
+    });
+  }
+  showVisibilityNotice(id,VISIBILITY_LABELS[next]);
+}
+visibilitySelect.addEventListener('change',function(){
+  visibilityMode=visibilitySelect.value;
+  refreshVisibilityMode(); lsSet('visibilityMode',visibilityMode); render();
+});
+document.getElementById('visibilityundo').addEventListener('click',function(){
+  var previous=visibilityUndoStack.pop(); if(!previous) return;
+  if(previous.level) entryVisibility[previous.id]=previous.level; else delete entryVisibility[previous.id];
+  visibilityLockUntil=0; persist(); render({keep:true});
+  showVisibilityNotice(previous.id,VISIBILITY_LABELS[previous.level]+'に戻しました');
+});
+document.getElementById('visibilitydismiss').addEventListener('click',function(){
+  document.getElementById('visibilitynotice').hidden=true;clearTimeout(visibilityNoticeTimer);
+});
+// 一覧をスクロールした動きは設定変更にしない。ネイティブのclickだけを扱う。
+viewItems().addEventListener('click',function(e){
+  var b=e.target.closest && e.target.closest('[data-entry-visibility]');
+  if(b && viewItems().contains(b)) changeEntryVisibility(b.getAttribute('data-entry-visibility'),e);
+});
 
 function renderTo(n){
   n=Math.min(n, filtered.length);
@@ -1522,7 +1671,8 @@ function openHelp(){
       ['6日間で1回以上','6日前から今までに1回以上間違えた'],['3時間以内に2回以上','3時間以内に2回以上間違えた'],['46日間で6回以上','46日間で6回以上（1週間・30分・2か月 なども可）'],['今日1回以上','今日（0時から）1回以上間違えた'],['反','意味に「反」を含む']];
   var h='<table class="htab">';
   for(var i=0;i<rows.length;i++) h+='<tr><td><code>'+esc(rows[i][0])+'</code></td><td>'+esc(rows[i][1])+'</td></tr>';
-  h+='</table><div class="note"><b>順不同</b>をONにすると <code>be in</code> で「be と in を両方含む」（順序自由）。<br>'
+  h+='</table><div class="note"><b>表示段階</b>：カード左のボタンで 表示 → 非表示 → 非表示・強 → 表示。上部の「一覧」で「強だけ隠す」「両方隠す」を選ぶと、該当カードを飛ばして詰めて表示します。「全部表示」で戻せます。押し間違いは画面下の「戻す」で取り消せます。<br>'
+   + '<b>順不同</b>をONにすると <code>be in</code> で「be と in を両方含む」（順序自由）。<br>'
    + '<b>組：全部 ▾</b>で組を選ぶとその組だけ表示（名前で検索できます）。<br>'
    + '<b>優先度</b>：組の管理で組ごとに優先1〜10（1が一番高い）を付け、組の一覧の「⇅」で名前順／優先度順を切り替えられます。<br>'
    + '<b>組の管理</b>で「親」を選ぶとグループを入れ子にでき、親を選ぶと子の分もまとめて出ます。<br>'
@@ -1596,6 +1746,7 @@ function applyDataset(rows, meta, state){
     marks={}; (state.marks||[]).forEach(function(id){ marks[String(id)]=1; });
     miss=state.miss||{}; groups=state.groups||[]; gm=state.gm||{}; edits=state.edits||{};
     custom=state.custom||[]; customSeq=state.customSeq||0; fixSeq(); masks=state.masks||{};
+    entryVisibility=cleanVisibility(state.entryVisibility);
     persist();
   }
   prep(rows); syncMiss(); refreshGroupSel(); updateSub(); render();
@@ -1624,6 +1775,7 @@ function handleFile(f, wantRows){
       else if(st){ marks={}; (st.marks||[]).forEach(function(id){ marks[String(id)]=1; });
         miss=st.miss||{}; groups=st.groups||[]; gm=st.gm||{}; edits=st.edits||{};
         custom=st.custom||[]; customSeq=st.customSeq||0; fixSeq(); masks=st.masks||{};
+        entryVisibility=cleanVisibility(st.entryVisibility);
         rebuildData(); persist(); syncMiss(); refreshGroupSel(); updateSub(); render();
         alert('記録を戻しました。★'+markCount()+'件'); }
       closeSheet(); return;
@@ -1848,10 +2000,11 @@ function updateSub(){
   andMode=lsGet('andMode','0')==='1';
   andBtn.textContent='順不同 '+(andMode?'ON':'OFF'); andBtn.classList.toggle('active',andMode);
   sortMode=lsGet('sort','def'); sortSel.value=sortMode;
+  visibilityMode=lsGet('visibilityMode','all');
   themeBtn.textContent=document.documentElement.getAttribute('data-theme')==='dark'?'☀':'🌙';
   var raw=lsGet('dataset','');
   if(raw){ try{ var ds=JSON.parse(raw); dsMeta=ds; prep(ds.rows||[]); }catch(e){} }
-  var view=loadView();
+  var view=loadView(); refreshVisibilityMode();
   refreshGroupSel(); updateSub();
   if(!DATA.length){
     emptyEl.innerHTML='まだ単語データがありません。<br><br>右上の <b>⋯</b> から<br><b>「単語データを取り込む」</b>を選んでください。';
