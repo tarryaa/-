@@ -250,8 +250,11 @@ textarea{width:100%; min-height:150px; background:var(--bg); border:1px solid va
   background:#171717;color:#fff;border-radius:1px;font-size:.76em;font-weight:650;line-height:1}
 .dictionary-badge.derived{background:#606060}
 :root[data-theme="dark"] .dictionary-badge:not(.etymology){box-shadow:inset 0 0 0 1px #ffffff38}
-.dictionary-badge.etymology{width:1.32em;height:1.32em;background:transparent;color:inherit}
+.dictionary-badge.etymology{width:1.08ex;height:1.08ex;font-size:inherit;margin-inline-end:.24em;
+  vertical-align:-.02em;background:transparent;color:inherit}
 .dictionary-badge svg{display:block;width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:1.15;stroke-linecap:round}
+.dictionary-badge svg .etymology-dot{fill:currentColor;stroke:none}
+.ex-sense-indent{display:inline-block;font-size:.76em;width:1.67em;height:0}
 .hid:not(.rv) .dictionary-badge{background:transparent!important;color:transparent!important;box-shadow:none!important}
 .ex-etymology{margin:4px 0 2px;padding:4px 7px;border-inline-start:2px solid var(--border);
   color:var(--muted);font-size:.84em;font-weight:400;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -592,7 +595,8 @@ function renderText(text, needles, ranges, kp){
   text=String(text); needles=needles||[];
   var format=!!(kp && /\|jp$/.test(kp));
   var tokens=dictionaryTokens(text);
-  if(tokens.length || (format && text.indexOf('*')>=0)) return renderDescription(text,needles,ranges,kp,format,tokens);
+  if(tokens.length || (format && (text.indexOf('*')>=0 || (NS==='ex' && /[①-⑳]/.test(text)))))
+    return renderDescription(text,needles,ranges,kp,format,tokens);
   if(!ranges || !ranges.length) return hlMulti(text, needles);
   var n=text.length, mk=markFlags(text, needles), hd=new Array(n), i, j;
   for(i=0;i<n;i++) hd[i]=-1;
@@ -745,9 +749,23 @@ function dictionaryTokens(text){
   });
 }
 function dictionaryBadge(token){
-  var visual=token.label||'<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.8"/><path d="M4.7 8h6.6M8 4.7v6.6"/></svg>';
+  var visual=token.label||'<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="7.1"/><path d="M8 4v4.8"/><circle class="etymology-dot" cx="8" cy="11.5" r=".85"/></svg>';
   var kind=token.label?(token.derived?' derived':''):' etymology';
   return '<span class="dictionary-badge'+kind+'" role="img" aria-label="'+token.spoken+'">'+visual+'</span>';
+}
+function exSenseIndents(text,skip){
+  var indents=new Set(),offset=0,afterBadge=false;
+  text.split('\n').forEach(function(line){
+    var match=/^(\((?:派[名動形副]|[名動形副前接代助間])\))?([ \t\u3000]*)([①-⑳])/.exec(line);
+    if(match){
+      var prefix=match[1]||'', numberAt=offset+prefix.length+match[2].length;
+      for(var i=offset+prefix.length;i<numberAt;i++)skip[i]=1;
+      if(prefix||match[3]==='①')afterBadge=!!prefix;
+      if(!prefix&&afterBadge)indents.add(numberAt);
+    }else if(line.trim()){afterBadge=false;}
+    offset+=line.length+1;
+  });
+  return indents;
 }
 /* 装飾後も、赤シートと検索強調には元の文字位置を使う。 */
 function renderDescription(text,needles,ranges,kp,format,tokens){
@@ -757,6 +775,7 @@ function renderDescription(text,needles,ranges,kp,format,tokens){
     for(var k=0;k<width;k++){skip[m.index+k]=1;skip[m.index+m[0].length-1-k]=1;}
     for(var k=m.index+width;k<m.index+m[0].length-width;k++)style[k]=kind;
   }
+  var senseIndents=NS==='ex'&&format?exSenseIndents(text,skip):new Set();
   var mk=markFlags(text,needles||[]),hd=new Array(n).fill(-1);
   (ranges||[]).forEach(function(r,q){for(var j=Math.max(0,r[0]);j<Math.min(n,r[1]);j++)hd[j]=q;});
   var byStart={},open={},close={};
@@ -782,9 +801,10 @@ function renderDescription(text,needles,ranges,kp,format,tokens){
   var out='',i=0;
   while(i<n){
     if(close[i])out+='</span>';
+    if(senseIndents.has(i))out+='<span class="ex-sense-indent" aria-hidden="true"></span>';
     if(open[i])out+='<span class="dictionary-unit">';
     var token=byStart[i], h=hd[i],end=token?token.end:i+1;
-    if(!token)while(end<n&&hd[end]===h&&!byStart[end]&&!close[end]&&!open[end])end++;
+    if(!token)while(end<n&&hd[end]===h&&!byStart[end]&&!close[end]&&!open[end]&&!senseIndents.has(end))end++;
     var inner='',p=i;
     if(token){
       inner=dictionaryBadge(token);
