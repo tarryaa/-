@@ -243,6 +243,23 @@ textarea{width:100%; min-height:150px; background:var(--bg); border:1px solid va
   -webkit-box-decoration-break:clone;box-decoration-break:clone}
 .hid:not(.rv) .description-marker{background:transparent!important;color:transparent!important}
 .jp strong,.c-jp strong{font-weight:750}
+.en,.c-en,.c-w{white-space:pre-wrap;overflow-wrap:anywhere}
+.dictionary-unit{display:inline-block;white-space:nowrap;overflow-wrap:normal;word-break:normal}
+.dictionary-badge{display:inline-grid;place-items:center;box-sizing:border-box;
+  width:1.35em;height:1.35em;margin-inline-end:.32em;vertical-align:.08em;
+  background:#171717;color:#fff;border-radius:1px;font-size:.76em;font-weight:650;line-height:1}
+.dictionary-badge.derived{background:#606060}
+:root[data-theme="dark"] .dictionary-badge:not(.etymology){box-shadow:inset 0 0 0 1px #ffffff38}
+.dictionary-badge.etymology{width:1.32em;height:1.32em;background:transparent;color:inherit}
+.dictionary-badge svg{display:block;width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:1.15;stroke-linecap:round}
+.hid:not(.rv) .dictionary-badge{background:transparent!important;color:transparent!important;box-shadow:none!important}
+.ex-etymology{margin:4px 0 2px;padding:4px 7px;border-inline-start:2px solid var(--border);
+  color:var(--muted);font-size:.84em;font-weight:400;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.ex-wordline{display:flex;align-items:baseline;gap:5px;white-space:pre-wrap;overflow-wrap:anywhere}
+.ex-wordline .spk{display:inline-flex;align-items:center;flex:none;align-self:flex-start;
+  border:0;background:transparent;color:var(--muted);padding:2px;cursor:pointer}
+.ex-wordline .spk.on{color:var(--accent)}
+.ex-wordline>span{min-width:0}
 .auto-controls{display:inline-flex;align-items:center;gap:4px;flex:none}
 #autoscroll,.auto-settings summary{border:1px solid var(--border);background:var(--panel);color:var(--muted);
   border-radius:8px;padding:6px 8px;min-height:32px;font:inherit;font-size:11px;cursor:pointer;white-space:nowrap;touch-action:manipulation}
@@ -573,7 +590,9 @@ function markFlags(text, needles){
 /* 検索の強調(mark)と隠す部分(hid)を同時に描く。隠す部分が無ければ従来どおり */
 function renderText(text, needles, ranges, kp){
   text=String(text); needles=needles||[];
-  if(kp && /\|jp$/.test(kp)) return renderDescription(text,needles,ranges,kp);
+  var format=!!(kp && /\|jp$/.test(kp));
+  var tokens=dictionaryTokens(text);
+  if(tokens.length || (format && text.indexOf('*')>=0)) return renderDescription(text,needles,ranges,kp,format,tokens);
   if(!ranges || !ranges.length) return hlMulti(text, needles);
   var n=text.length, mk=markFlags(text, needles), hd=new Array(n), i, j;
   for(i=0;i<n;i++) hd[i]=-1;
@@ -597,7 +616,10 @@ function renderText(text, needles, ranges, kp){
 function togglePeek(el){
   var k=el.getAttribute('data-k'); if(!k) return;
   if(REVEAL[k]) delete REVEAL[k]; else REVEAL[k]=1;
-  el.classList.toggle('rv', !!REVEAL[k]);
+  var scope=el.closest('tr,.card,.mk-pv')||el.parentElement;
+  scope.querySelectorAll('.hid').forEach(function(part){
+    if(part.getAttribute('data-k')===k)part.classList.toggle('rv',!!REVEAL[k]);
+  });
 }
 function rangesFromBools(b){
   var out=[], i=0, n=b.length;
@@ -713,21 +735,62 @@ function meAttach(root, onChange){
   document.addEventListener('mousemove', function(e){ if(drag) move(e.clientX, e.clientY); });
   document.addEventListener('mouseup', function(){ end(); });
 }
-/* 元の文字位置を維持して装飾するため、赤シートの範囲指定とも併用できる。 */
-function renderDescription(text,needles,ranges,kp){
+var DICTIONARY_PARTS={名:'名詞',動:'動詞',形:'形容詞',副:'副詞',前:'前置詞',接:'接続詞',代:'代名詞',助:'助動詞',間:'間投詞'};
+function dictionaryTokens(text){
+  var re=/\(!\)|\((派[名動形副]|[名動形副前接代助間])\)/g;
+  return Array.from(text.matchAll(re),function(m){
+    var part=m[1]||'', derived=part.length===2, label=part.slice(-1);
+    return {start:m.index,end:m.index+m[0].length,label:label,derived:derived,
+      spoken:part?(derived?'派生語の':'')+DICTIONARY_PARTS[label]:'語源'};
+  });
+}
+function dictionaryBadge(token){
+  var visual=token.label||'<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.8"/><path d="M4.7 8h6.6M8 4.7v6.6"/></svg>';
+  var kind=token.label?(token.derived?' derived':''):' etymology';
+  return '<span class="dictionary-badge'+kind+'" role="img" aria-label="'+token.spoken+'">'+visual+'</span>';
+}
+/* 装飾後も、赤シートと検索強調には元の文字位置を使う。 */
+function renderDescription(text,needles,ranges,kp,format,tokens){
   var n=text.length,style=new Array(n).fill(0),skip={},re=/\*\*([^*]+?)\*\*|\*([^*]+?)\*/g,m;
-  while((m=re.exec(text))){
+  while(format&&(m=re.exec(text))){
     var width=m[1]!==undefined?2:1, kind=width===2?2:1;
     for(var k=0;k<width;k++){skip[m.index+k]=1;skip[m.index+m[0].length-1-k]=1;}
     for(var k=m.index+width;k<m.index+m[0].length-width;k++)style[k]=kind;
   }
   var mk=markFlags(text,needles||[]),hd=new Array(n).fill(-1);
   (ranges||[]).forEach(function(r,q){for(var j=Math.max(0,r[0]);j<Math.min(n,r[1]);j++)hd[j]=q;});
+  var byStart={},open={},close={};
+  var unitStart=null;
+  tokens.forEach(function(token,index){
+    byStart[token.start]=token;
+    // 一部でも隠されている記号は、バッジ全体を隠す。
+    var mask=hd.slice(token.start,token.end).find(function(v){return v>=0;});
+    if(mask!==undefined)hd[token.start]=mask;
+    var next=token.end;
+    while(next<n&&(/[ \t\u3000]/.test(text[next])||skip[next]))next++;
+    var follower=/^[^\s\p{M}](?:\p{M}|\uFE0F)*/u.exec(text.slice(next));
+    var nextToken=tokens[index+1];
+    if(unitStart===null)unitStart=token.start;
+    if(nextToken&&nextToken.start===next){
+      for(var p=token.end;p<next;p++)skip[p]=1;
+      return;
+    }
+    if(!follower){unitStart=null;return;}
+    for(var p=token.end;p<next;p++)skip[p]=1;
+    open[unitStart]=1;close[next+follower[0].length]=1;unitStart=null;
+  });
   var out='',i=0;
   while(i<n){
-    var h=hd[i],end=i+1;while(end<n&&hd[end]===h)end++;
+    if(close[i])out+='</span>';
+    if(open[i])out+='<span class="dictionary-unit">';
+    var token=byStart[i], h=hd[i],end=token?token.end:i+1;
+    if(!token)while(end<n&&hd[end]===h&&!byStart[end]&&!close[end]&&!open[end])end++;
     var inner='',p=i;
-    while(p<end){
+    if(token){
+      inner=dictionaryBadge(token);
+      if(mk.slice(i,end).some(Boolean))inner='<mark>'+inner+'</mark>';
+    }
+    while(!token&&p<end){
       if(skip[p]){p++;continue;}
       var z=p+1;while(z<end&&!skip[z]&&style[z]===style[p]&&mk[z]===mk[p])z++;
       var part=esc(text.slice(p,z));
@@ -740,7 +803,25 @@ function renderDescription(text,needles,ranges,kp){
     else out+=inner;
     i=end;
   }
+  if(close[n])out+='</span>';
   return out;
+}
+function entryHeadword(text){
+  if(NS!=='ex')return text;
+  var offset=text.indexOf('(!)');
+  return offset<0?text:text.slice(0,offset).trimEnd();
+}
+function exEntryParts(row,needles){
+  var head=entryHeadword(row.en), start=row.en.indexOf('(!)'), ranges=hideRanges(row,'en');
+  var note='';
+  if(start>=0){
+    var shifted=(ranges||[]).map(function(range){return [range[0]-start,range[1]-start];});
+    note='<div class="ex-etymology">'+renderText(row.en.slice(start),needles,shifted,row.id+'|origin')+'</div>';
+  }
+  return {head:renderText(head,needles,ranges,row.id+'|en'),note:note};
+}
+function exSpeaker(){
+  return '<button type="button" class="spk" data-act="speak" aria-label="見出しの発音を聞く">'+SPK_SVG+'</button>';
 }
 
 
@@ -799,11 +880,7 @@ function prepOne(r,i){
   /* 何度呼んでも同じ結果になるよう、元の訳(_ojp)を先に確定してから計算する */
   if(r._ojp===undefined) r._ojp=String(r.jp); else r.jp=r._ojp;
   if(r._oen===undefined) r._oen=String(r.en); else r.en=r._oen;
-  r._i=i; r._en=String(r.en).toLowerCase(); r._jp=String(r.jp).toLowerCase();
-  r._w=String(r.en).split(/\s+/).map(normWord);
-  r._v=variants(r.en);
-  r._len=(String(r.en).match(/[A-Za-z]/g)||[]).length;
-  r._wc=r._w.filter(function(x){return x.length>0;}).length;
+  r._i=i; r._jp=String(r.jp).toLowerCase(); recalcEn(r);
   r._mt=miss[r.id]||[]; r._miss=r._mt.length;
 }
 /* 自作の単語は番号をマイナスにして、本の番号検索（300以下 など）に混ざらないようにする */
@@ -825,8 +902,8 @@ var BYID={};
 function syncMiss(){ DATA.forEach(function(r){ r._mt=miss[r.id]||[]; r._miss=r._mt.length; }); }
 /* 英語を変えたら、検索用の下ごしらえも作り直す */
 function recalcEn(r){
-  var en=String(r.en);
-  r._en=en.toLowerCase(); r._w=en.split(/\s+/).map(normWord); r._v=variants(en);
+  var en=entryHeadword(String(r.en));
+  r._en=String(r.en).toLowerCase(); r._w=en.split(/\s+/).map(normWord); r._v=variants(en);
   r._len=(en.match(/[A-Za-z]/g)||[]).length; r._wc=r._w.filter(function(x){return x.length>0;}).length;
 }
 /* 本の単語の編集は {jp:訳, en:英語} の差分で持つ。どちらも元通りなら記録ごと消す */
@@ -859,8 +936,7 @@ function saveCustomEn(id, en){
   var r=BYID[id]; if(!r || !r.c) return;
   en=String(en).trim(); if(!en) return;
   var c=customById(id); if(c) c.en=en;
-  r.en=en; r._en=en.toLowerCase(); r._w=en.split(/\s+/).map(normWord); r._v=variants(en);
-  r._len=(en.match(/[A-Za-z]/g)||[]).length; r._wc=r._w.filter(function(x){return x.length>0;}).length;
+  r.en=en; recalcEn(r);
   persist(); updateCard(id);
 }
 function addCustom(en, jp){
@@ -993,6 +1069,7 @@ function fmtDate(ts){ var d=new Date(ts), w='日月火水木金土'.charAt(d.get
 
 function card(r, needles){
   var on=!!marks[r.id], c=r._miss||0, a=entryGroups(r.id), dots='';
+  var english=KIND==='ex'?exEntryParts(r,needles):{head:renderText(r.en,needles,hideRanges(r,'en'),r.id+'|en'),note:''};
   for(var i=0;i<a.length && i<4;i++){ var g=gById(a[i]); if(g) dots+='<span class="gdot" style="background:'+gColor(g)+'"></span>'; }
   var badge = r.c
       ? '<span class="badge 自作" data-act="hist">自作 '+r.k+'</span>'
@@ -1002,8 +1079,9 @@ function card(r, needles){
   return '<div class="card" data-id="'+r.id+'">'
    + '<div class="r1">'+badge+'<span class="gdots">'+dots+'</span>'
    + (HAS_TTS ? '<button class="spk" data-act="speak" aria-label="発音を聞く">'+SPK_SVG+'</button>' : '')
-   + '<span class="en">'+renderText(r.en,needles,hideRanges(r,'en'),r.id+'|en')+'</span>'
+   + '<span class="en">'+english.head+'</span>'
    + '<button class="star'+(on?' on':'')+'" data-act="star">'+(on?'★':'☆')+'</button></div>'
+   + english.note
    + '<div class="card-tools">'+visibilityButton(r.id,false)
    + '<span class="ms">'
    + '<button data-act="dec"'+(c?'':' disabled')+'>−</button>'
@@ -1576,7 +1654,7 @@ function openGroupManager(){
 /* ================= 発音（iPhone内蔵の読み上げ音声） =================
    Google翻訳の音声はiOSでは音量を変えられない（外部音声の音量はアプリから変更不可）ため、
    音量・速さ・声を指定できる端末内蔵の読み上げ(speechSynthesis)を使う。ネット不要。 */
-var HAS_TTS=(KIND==='sys') && ('speechSynthesis' in window);
+var HAS_TTS=(NS==='sys'||NS==='ex') && ('speechSynthesis' in window);
 var SPK_SVG='<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M3 10v4h4l5 4V6L7 10H3zm13.5 2a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>';
 var TTS={vol:1, rate:0.9, voice:''};
 try{ var _t=JSON.parse(lsGet('tts','null'));
@@ -1605,35 +1683,58 @@ function speakText(s){
   return String(s).replace(/[〔（(\[【][^〕）)\]】]*[〕）)\]】]/g,' ')
                   .replace(/[～~…]/g,' ').replace(/\.\.\./g,' ').replace(/\s+/g,' ').trim();
 }
+function dictionarySpeech(text){
+  var tokens=dictionaryTokens(text);
+  if(!tokens.length){var plain=speakText(text);return plain?[{text:plain,jp:false}]:[];}
+  var parts=[],offset=0;
+  function add(raw){
+    var jp=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(raw);
+    var spoken=jp?raw.trim():speakText(raw);
+    if(spoken)parts.push({text:spoken,jp:jp});
+  }
+  tokens.forEach(function(token){
+    add(text.slice(offset,token.start));
+    parts.push({text:token.spoken,jp:true});
+    offset=token.end;
+  });
+  add(text.slice(offset));
+  return parts;
+}
 var speakingBtn=null;
 var NO_EN_MSG='英語の読み上げ音声が見つかりません。設定 → アクセシビリティ → 読み上げコンテンツ → 声 → 英語 から追加してください';
 function speak(text, btn){
   if(!window.speechSynthesis){ toast('この端末では読み上げが使えません'); return; }
-  var t=speakText(text); if(!t) return;
+  var parts=dictionarySpeech(text); if(!parts.length) return;
   var all=speechSynthesis.getVoices()||[], v=pickVoice();
   /* 英語の声が無い端末で読ませると、日本語の声がカタカナ英語で読んでしまう（発音が大きく違う）。
      その場合は読まずに案内する。声の一覧がまだ空＝読み込み中のときは、言語(en-US)の指定で端末に任せる */
-  if(all.length && !v){ toast(NO_EN_MSG); return; }
-  var u=new SpeechSynthesisUtterance(t);
-  u.lang=v?v.lang:'en-US';
-  if(v){ try{ u.voice=v; }catch(e){ u.lang='en-US'; } }   /* 万一声を指定できなくても英語指定で読む */
-  u.volume=Math.max(0, Math.min(1, TTS.vol));
-  u.rate=Math.max(0.5, Math.min(1.5, TTS.rate));
+  if(all.length && !v && parts.some(function(p){return !p.jp;})){ toast(NO_EN_MSG); return; }
+  var japanese=all.find(function(voice){return /^ja\b/i.test(voice.lang);});
+  var utterances=parts.map(function(part){
+    var u=new SpeechSynthesisUtterance(part.text),voice=part.jp?japanese:v;
+    u.lang=voice?voice.lang:(part.jp?'ja-JP':'en-US');
+    if(voice){try{u.voice=voice;}catch(e){}}
+    u.volume=Math.max(0,Math.min(1,TTS.vol));
+    u.rate=Math.max(0.5,Math.min(1.5,TTS.rate));
+    return u;
+  });
   if(speakingBtn) speakingBtn.classList.remove('on');
   if(btn && btn.classList){ btn.classList.add('on'); speakingBtn=btn; }
-  u.onend=u.onerror=function(){ if(btn && btn.classList) btn.classList.remove('on'); if(speakingBtn===btn) speakingBtn=null; };
+  utterances[utterances.length-1].onend=utterances[utterances.length-1].onerror=function(){ if(btn && btn.classList) btn.classList.remove('on'); if(speakingBtn===btn) speakingBtn=null; };
+  function play(){utterances.forEach(function(u){speechSynthesis.speak(u);});}
   /* 連打したときは前の読み上げを止めてから。iOSは止めた直後に話させると
      無視されることがあるので、そのときだけ一呼吸おく。
      待っている間に次が押されたら古い方は捨てる（常に最後に押した単語だけを読む） */
   clearTimeout(speakTimer); speakTimer=null;
   if(speechSynthesis.speaking || speechSynthesis.pending){
     speechSynthesis.cancel();
-    speakTimer=setTimeout(function(){ speakTimer=null; speechSynthesis.speak(u); }, 80);
+    speakTimer=setTimeout(function(){ speakTimer=null; play(); }, 80);
   } else {
-    speechSynthesis.speak(u);
+    play();
   }
 }
 var speakTimer=null;
+
 if(HAS_TTS){
   try{ speechSynthesis.getVoices(); }catch(e){}
   if(speechSynthesis.addEventListener) speechSynthesis.addEventListener('voiceschanged', function(){ if(sheetMode==='tts') openTts(); });
@@ -1751,7 +1852,7 @@ function openImport(){
    + '<button class="big solid" data-m="pickfile">📂 ファイルを選ぶ</button>'
    + '<input type="file" id="impfile" accept=".json,.txt,.csv,.tsv" style="display:none">'
    + '<div class="note" style="margin-top:16px">または、スプレッドシートをコピーして貼り付け：<br>'
-   + (IS_SOKU ? '<code>連番 / 熟語番号 / 構文番号 / 熟語 / 意味</code>' : '<code>新 / 番号 / 単語 / 意味</code>')
+   + (IS_SOKU ? '<code>連番 / 熟語番号 / 構文番号 / 熟語 / 意味</code>' : KIND==='ex' ? '<code>No / 単語 / 意味</code>' : '<code>新 / 番号 / 単語 / 意味</code>')
    + ' の順</div>'
    + '<textarea id="pastebox" placeholder="ここに貼り付け"></textarea>'
    + '<div class="sh-act"><button class="big" data-m="dopaste">貼り付けた内容を取り込む</button></div>';
@@ -1765,7 +1866,31 @@ function splitLine(line){
     else { if(ch==='"') q=true; else if(ch===','){ out.push(cur); cur=''; } else cur+=ch; } }
   out.push(cur); return out;
 }
+function parseExRows(text){
+  var input=String(text).replace(/\r\n?/g,'\n');
+  var delimiter=input.split('\n',1)[0].includes('\t')?'\t':',';
+  var cells=[],cell='',quoted=false,rows=[],seen=new Set();
+  for(var i=0;i<=input.length;i++){
+    var ch=i===input.length?'\n':input[i];
+    if(quoted){
+      if(ch==='"' && input[i+1]==='"'){cell+='"';i++;}
+      else if(ch==='"')quoted=false;
+      else cell+=ch;
+    }else if(ch==='"' && !cell){quoted=true;}
+    else if(ch===delimiter){cells.push(cell);cell='';}
+    else if(ch==='\n'){
+      cells.push(cell);
+      var number=Number(cells[0]);
+      if(cells.length===3&&Number.isSafeInteger(number)&&number>0&&cells[1].trim()&&!seen.has(number)){
+        seen.add(number);rows.push({id:number,no:number,en:cells[1],jp:cells[2],s:0});
+      }
+      cells=[];cell='';
+    }else cell+=ch;
+  }
+  return quoted?[]:rows;
+}
 function parsePaste(text){
+  if(KIND==='ex')return parseExRows(text);
   var lines=String(text).split(/\r?\n/), rows=[], seen={};
   for(var i=0;i<lines.length;i++){
     var L=lines[i]; if(!L.trim()) continue;
@@ -1870,7 +1995,7 @@ listEl.addEventListener('click', function(e){
     return;
   }
   if(act==='hist'){ openHist(id); return; }
-  if(act==='speak'){ speak(r.en, t); return; }
+  if(act==='speak'){ speak(entryHeadword(r.en), t); return; }
   if(act==='grp'){ openGroupPicker(id); return; }
 });
 
@@ -2043,6 +2168,7 @@ function refreshHideChips(){
 function updateSub(){
   if(!DATA.length){ subEl.textContent='データ未取り込み'; return; }
   var mine=custom.length;
+  if(KIND==='ex'){subEl.textContent='全'+BOOK.length+'件'+(mine?'・自作'+mine:'');return;}
   if(IS_SOKU){ var a=0,b=0; BOOK.forEach(function(r){ r.t==='熟語'?a++:b++; });
     subEl.textContent='熟語'+a+'・構文'+b+(mine?'・自作'+mine:''); }
   else { var s=0; BOOK.forEach(function(r){ if(r.s) s++; });

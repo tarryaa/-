@@ -1,6 +1,6 @@
-const C='eigo-v1797230153';
-const F=['sokudoku.html','systan.html','manifest-soku.webmanifest','manifest-sys.webmanifest',
- 'icon-soku-180.png','icon-sys-180.png','index.html'];
+const C='eigo-v1797237991';
+const F=['sokudoku.html','systan.html','eiken-ex.html','manifest-soku.webmanifest','manifest-sys.webmanifest','manifest-ex.webmanifest',
+ 'icon-soku-180.png','icon-sys-180.png','icon-ex-180.png','icon-ex-512.png','index.html'];
 self.addEventListener('install',e=>{self.skipWaiting();
   e.waitUntil(caches.open(C).then(c=>Promise.all(F.map(f=>c.add(f).catch(()=>{})))));});
 self.addEventListener('activate',e=>{e.waitUntil(
