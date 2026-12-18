@@ -83,6 +83,13 @@ main{flex:1; overflow-y:auto; overflow-anchor:none;
 .card-tools{display:flex;align-items:center;gap:8px;padding:5px 0 6px}
 .card-tools .entry-visibility{position:static;transform:none;width:80px;min-height:28px;font-size:11px;padding:4px 6px;margin:0}
 .card-tools .ms{margin-left:auto}
+.sys-card-tools{display:flow-root;min-height:39px}
+.sys-card-tools .entry-visibility{float:left;width:40px;min-width:40px;max-width:40px;padding:3px 1px;font-size:10px;line-height:1.05;overflow-wrap:anywhere}
+.sys-card-tools .entry-visibility[data-level="2"]{font-size:9px}
+.sys-card-tools .sys-card-actions{float:right;display:flex;align-items:flex-start;gap:6px;margin-inline-start:6px}
+.sys-card-tools .sys-verb-supplement{display:block;margin-left:46px;padding-top:3px}
+.sys-card-tools .sys-verb-forms,.sys-card-tools .sys-verb-nouns{display:inline-block;vertical-align:top}
+.sys-card-tools .sys-verb-forms{margin-right:6px}
 .card-description{display:block;width:100%;border-top:1px solid var(--border);padding-top:7px;margin-top:0}
 .card-description .jp{display:block;width:100%;font-size:13px;line-height:1.55}
 .statusline{justify-content:space-between; flex-wrap:wrap}
@@ -263,6 +270,13 @@ textarea{width:100%; min-height:150px; background:var(--bg); border:1px solid va
   border:0;background:transparent;color:var(--muted);padding:2px;cursor:pointer}
 .ex-wordline .spk.on{color:var(--accent)}
 .ex-wordline>span{min-width:0}
+.sys-verb-supplement{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 6px;
+  font-size:11px;line-height:1.35;color:var(--muted);font-weight:400;text-align:left}
+.sys-verb-forms,.sys-verb-nouns{max-width:100%;min-width:0;overflow-wrap:anywhere}
+.sys-verb-forms{white-space:normal}
+.sys-verb-nouns{color:var(--text)}
+.sys-verb-noun strong{font-weight:750}
+.sys-noun-separator{color:var(--muted)}
 .auto-controls{display:inline-flex;align-items:center;gap:4px;flex:none}
 #autoscroll,.auto-settings summary{border:1px solid var(--border);background:var(--panel);color:var(--muted);
   border-radius:8px;padding:6px 8px;min-height:32px;font:inherit;font-size:11px;cursor:pointer;white-space:nowrap;touch-action:manipulation}
@@ -843,6 +857,24 @@ function exEntryParts(row,needles){
 function exSpeaker(){
   return '<button type="button" class="spk" data-act="speak" aria-label="見出しの発音を聞く">'+SPK_SVG+'</button>';
 }
+function sysVerbSupplement(row){
+  if(NS!=='sys')return '';
+  var word=String(row.en).split('\n',1)[0].trim().toLowerCase();
+  if(!Object.prototype.hasOwnProperty.call(SYS_VERB_DATA,word))return '';
+  if(HIDE.en)return '';
+  var data=SYS_VERB_DATA[word];
+  var result='<div class="sys-verb-supplement"><span class="sys-verb-forms">('+esc(data[0].join(' ; '))+')</span>';
+  if(data[1].length){
+    result+='<span class="sys-verb-nouns">'+data[1].map(function(entry){
+      var noun=entry[0], common=0;
+      while(common<word.length&&common<noun.length&&word[common]===noun[common].toLowerCase())common++;
+      return '<span class="sys-verb-noun">'+esc(noun.slice(0,common))+
+        (common<noun.length?'<strong>'+esc(noun.slice(common))+'</strong>':'')+
+        (HIDE.jp?'':'　'+esc(entry[1]))+'</span>';
+    }).join('<span class="sys-noun-separator"> / </span>')+'</span>';
+  }
+  return result+'</div>';
+}
 
 
 /* ================= 状態 ================= */
@@ -1102,12 +1134,14 @@ function card(r, needles){
    + '<span class="en">'+english.head+'</span>'
    + '<button class="star'+(on?' on':'')+'" data-act="star">'+(on?'★':'☆')+'</button></div>'
    + english.note
-   + '<div class="card-tools">'+visibilityButton(r.id,false)
+   + '<div class="card-tools'+(KIND==='sys'?' sys-card-tools':'')+'">'+visibilityButton(r.id,false)
+   + (KIND==='sys'?'<div class="sys-card-actions">':'')
    + '<span class="ms">'
    + '<button data-act="dec"'+(c?'':' disabled')+'>−</button>'
    + '<button class="cnt'+(c?' has':'')+'" data-act="hist">'+c+'</button>'
    + '<button data-act="inc">＋</button></span>'
-   + '<button class="gp" data-act="grp">組'+(a.length? ' '+a.length : '')+'</button></div>'
+   + '<button class="gp" data-act="grp">組'+(a.length? ' '+a.length : '')+'</button>'
+   + (KIND==='sys'?'</div>'+sysVerbSupplement(r):'')+'</div>'
    + '<div class="card-description"><span class="jp">'+renderText(r.jp,needles,hideRanges(r,'jp'),r.id+'|jp')+'</span></div></div>';
 }
 
