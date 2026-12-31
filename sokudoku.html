@@ -352,6 +352,157 @@ textarea{width:100%; min-height:150px; background:var(--bg); border:1px solid va
 <div class="toast" id="toast"></div>
 <script>
 var NS='soku', KIND='soku', TITLE='速読英熟語', IS_SOKU=true, IMPORTNAME='soku-backup.json';
+var BOOK_TITLES={soku:'速読英熟語',sys:'システム英単語',ex:'英検準1級EX'};
+var backupTimestamp=0;
+function emptyStudyState(){
+  return {marks:[],miss:{},groups:[],gm:{},edits:{},custom:[],customSeq:0,masks:{},entryVisibility:{}};
+}
+
+function readStoredObject(key){
+  try{return JSON.parse(lsGet(key,'null'));}catch(e){return null;}
+}
+
+function readStudyState(){
+  var state=readStoredObject('studyState');
+  var legacyTimestamp=Number(lsGet('ts','0'))||0;
+  if(state&&state.ts>=legacyTimestamp)return state;
+  state={ts:legacyTimestamp};
+  var defaults=emptyStudyState();
+  Object.keys(defaults).forEach(function(key){
+    var stored=readStoredObject(key);
+    state[key]=stored===null?defaults[key]:stored;
+  });
+  return state;
+}
+
+function applyBackupState(state){
+  marks={}; (state.marks||[]).forEach(function(id){ marks[String(id)]=1; });
+  miss=state.miss||{}; groups=state.groups||[]; gm=state.gm||{};
+  edits=state.edits||{}; custom=state.custom||[]; masks=state.masks||{};
+  customSeq=custom.reduce(function(n,row){return Math.max(n,Number(row.k)||0);},Number(state.customSeq)||0);
+  entryVisibility=cleanVisibility(state.entryVisibility);
+  GS=null; GIDX=null;
+}
+
+function nextBackupTimestamp(){
+  backupTimestamp=Math.max(Date.now(),backupTimestamp+1);
+  return backupTimestamp;
+}
+
+function backupRows(rows){
+  return rows.map(function(row){
+    var en=typeof row._oen==='string'?row._oen:row.en;
+    var jp=typeof row._ojp==='string'?row._ojp:row.jp;
+    return NS==='soku'?{id:row.id,n:row.n,t:row.t,no:row.no,en:en,jp:jp}
+      :{id:row.id,no:row.no,en:en,jp:jp,s:row.s===1?1:0};
+  });
+}
+
+function makeBackup(rows,state){
+  return {app:'eigo',kind:NS,title:BOOK_TITLES[NS],ts:Date.now(),rows:backupRows(rows),state:state};
+}
+
+function downloadBookBackup(rows,state){
+  var blob=new Blob([JSON.stringify(makeBackup(rows,state))],{type:'application/json'});
+  var link=document.createElement('a'); link.href=URL.createObjectURL(blob);
+  link.download=NS+'-backup-'+new Date().toISOString().slice(0,10)+'.json';
+  document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(function(){URL.revokeObjectURL(link.href);},1000);
+}
+
+function isBackupObject(value){return value!==null&&typeof value==='object'&&!Array.isArray(value);}
+function safeBackupId(id){
+  return (typeof id==='string'||Number.isSafeInteger(id))&&/^[A-Za-z0-9_-]+$/.test(String(id))
+    && !Object.prototype.hasOwnProperty.call(Object.prototype,String(id));
+}
+
+function validateBackupRows(rows){
+  var seen=new Set();
+  if(!Array.isArray(rows)||!rows.every(function(row){
+    if(!isBackupObject(row)||!Number.isSafeInteger(row.id)||row.id<1||seen.has(row.id)||
+       !Number.isSafeInteger(row.no)||row.no<0||typeof row.en!=='string'||typeof row.jp!=='string')return false;
+    seen.add(row.id);
+    return NS==='soku'?Number.isSafeInteger(row.n)&&['熟語','構文',''].includes(row.t):row.n===undefined;
+  }))throw new Error('単語のデータを確認できませんでした。');
+}
+
+function validateBackupState(state){
+  function rowsAreValid(rows,check){
+    var seen=new Set();
+    return rows.every(function(row){
+      if(!isBackupObject(row)||!safeBackupId(row.id)||seen.has(String(row.id))||!check(row))return false;
+      seen.add(String(row.id));return true;
+    });
+  }
+  var valid=Object.keys(emptyStudyState()).every(function(key){
+    var value=state[key];
+    if(key==='customSeq')return Number.isSafeInteger(value)&&value>=0;
+    if(key==='marks')return Array.isArray(value)&&value.every(safeBackupId);
+    if(key==='groups')return Array.isArray(value)&&rowsAreValid(value,function(g){
+      return typeof g.name==='string'&&(!g.p||safeBackupId(g.p))&&g.p!==g.id;
+    });
+    if(key==='custom')return Array.isArray(value)&&rowsAreValid(value,function(row){
+      return Number.isSafeInteger(row.k)&&row.k>0&&typeof row.en==='string'&&typeof row.jp==='string';
+    });
+    if(!isBackupObject(value))return false;
+    return Object.keys(value).every(function(id){
+      if(!safeBackupId(id))return false;
+      if(key==='miss')return Array.isArray(value[id])&&value[id].every(Number.isFinite);
+      if(key==='gm')return Array.isArray(value[id])&&value[id].every(safeBackupId);
+      if(key==='edits')return isBackupObject(value[id]);
+      if(key==='masks')return isBackupObject(value[id])&&['en','jp'].every(function(field){
+        var mask=value[id][field];
+        return mask===undefined||(isBackupObject(mask)&&typeof mask.t==='string'&&Array.isArray(mask.r)&&
+          mask.r.every(function(range){return Array.isArray(range)&&range.length===2&&range.every(Number.isSafeInteger);}));
+      });
+      return true;
+    });
+  });
+  if(!valid)throw new Error('学習記録のデータを確認できませんでした。');
+}
+
+function decodeBookBackup(text,name,current){
+  var source=String(text).replace(/^\uFEFF/,'').trim();
+  var legacy=source.match(/^window\.__SAVE_(soku|sys|ex)__\s*=\s*([\s\S]*?);?$/);
+  var obj=JSON.parse(legacy?legacy[2]:source);
+  if(!isBackupObject(obj))throw new Error('バックアップの形式を確認できませんでした。');
+  var inferred=/^(soku|sys|ex)-backup/i.exec(name||'');
+  var filenameKind=inferred?inferred[1].toLowerCase():Object.keys(BOOK_TITLES).find(function(kind){
+    return String(name||'').replace(/１/g,'1').includes(BOOK_TITLES[kind])||
+      (kind==='sys'&&String(name||'').includes('シス単'));
+  });
+  var kind=obj.kind||(legacy&&legacy[1])||filenameKind;
+  if(kind&&kind!==NS)throw new Error('このバックアップは「'+(BOOK_TITLES[kind]||kind)+'」用です。対応する単語帳で開いてください。');
+  var full=Object.prototype.hasOwnProperty.call(obj,'rows');
+  var imported=full&&obj.state!==undefined?obj.state:obj;
+  var state=emptyStudyState(), fields=Object.keys(state);
+  if(!isBackupObject(imported)||!fields.some(function(key){return key in imported;}))
+    throw new Error('バックアップに学習記録が見つかりませんでした。');
+  fields.forEach(function(key){
+    if(key in imported)state[key]=imported[key];
+    else if(!full&&key in current)state[key]=current[key];
+  });
+  validateBackupState(state);
+  if(full)validateBackupRows(obj.rows);
+  if(full&&!obj.rows.length&&!state.custom.length)throw new Error('単語が入っていないバックアップです。');
+  return {rows:full?obj.rows:null,state:state,kind:kind};
+}
+
+function confirmBookRestore(backup,hasData){
+  if(!hasData&&backup.kind)return true;
+  var notice=backup.kind?'':'単語帳の種類が記録されていない旧形式です。\n';
+  return confirm(notice+'「'+BOOK_TITLES[NS]+'」にバックアップを読み込みますか？\n現在の学習記録と編集内容が置き換わります。');
+}
+
+function storeBookRestore(rows,state){
+  var stamp=nextBackupTimestamp();
+  var saved=Object.assign({},state,{ts:stamp});
+  var snapshot=makeBackup(rows,saved);
+  // 元の単語と学習記録を一度に保存。容量不足でも片方だけを置き換えない。
+  if(lsSet('dataset',JSON.stringify(snapshot))===false)return null;
+  return saved;
+}
+
 
 function escRe(s){return s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');}
 function esc(s){return String(s).replace(/[&<>]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c];});}
@@ -903,31 +1054,13 @@ var listEl=document.getElementById('list'), emptyEl=document.getElementById('emp
 
 /* ================= 保存 ================= */
 function payload(){ var a=[]; for(var k in marks) if(marks[k]) a.push(String(k));
-  return {v:1, ts:Date.now(), marks:a, miss:miss, groups:groups, gm:gm, edits:edits,
+  return {v:1, kind:NS, ts:backupTimestamp, marks:a, miss:miss, groups:groups, gm:gm, edits:edits,
           custom:custom, customSeq:customSeq, masks:masks, entryVisibility:entryVisibility}; }
 function persist(){
-  var p=payload();
-  lsSet('marks', JSON.stringify(p.marks)); lsSet('miss', JSON.stringify(p.miss));
-  lsSet('groups',JSON.stringify(p.groups)); lsSet('gm', JSON.stringify(p.gm));
-  lsSet('edits', JSON.stringify(p.edits));
-  lsSet('custom', JSON.stringify(p.custom)); lsSet('customSeq', String(p.customSeq));
-  lsSet('masks', JSON.stringify(p.masks));
-  lsSet('entryVisibility',JSON.stringify(p.entryVisibility));
-  lsSet('ts', String(p.ts)); GS=null; GIDX=null;
+  nextBackupTimestamp();
+  lsSet('studyState',JSON.stringify(payload()));
+  GS=null; GIDX=null;
 }
-function loadState(){
-  try{ (JSON.parse(lsGet('marks','[]'))||[]).forEach(function(id){ marks[String(id)]=1; }); }catch(e){}
-  try{ miss=JSON.parse(lsGet('miss','{}'))||{}; }catch(e){ miss={}; }
-  try{ groups=JSON.parse(lsGet('groups','[]'))||[]; }catch(e){ groups=[]; }
-  try{ gm=JSON.parse(lsGet('gm','{}'))||{}; }catch(e){ gm={}; }
-  try{ edits=JSON.parse(lsGet('edits','{}'))||{}; }catch(e){ edits={}; }
-  try{ custom=JSON.parse(lsGet('custom','[]'))||[]; }catch(e){ custom=[]; }
-  customSeq=parseInt(lsGet('customSeq','0'),10)||0;
-  try{ masks=JSON.parse(lsGet('masks','{}'))||{}; }catch(e){ masks={}; }
-  try{ entryVisibility=cleanVisibility(JSON.parse(lsGet('entryVisibility','{}'))); }catch(e){ entryVisibility={}; }
-  fixSeq();
-}
-function fixSeq(){ for(var i=0;i<custom.length;i++) if((custom[i].k||0)>customSeq) customSeq=custom[i].k; }
 function prepOne(r,i){
   /* 何度呼んでも同じ結果になるよう、元の訳(_ojp)を先に確定してから計算する */
   if(r._ojp===undefined) r._ojp=String(r.jp); else r.jp=r._ojp;
@@ -1972,53 +2105,35 @@ function parsePaste(text){
   }
   return rows;
 }
-function applyDataset(rows, meta, state){
-  if(!rows || !rows.length){ alert('データを読み取れませんでした。列の順番をご確認ください。'); return false; }
-  try{ lsSet('dataset', JSON.stringify({kind:KIND, title:TITLE, rows:rows})); }
-  catch(e){ alert('保存できませんでした'); return false; }
+function applyDataset(rows, state){
+  if(!rows||(!rows.length&&!state)){ alert('データを読み取れませんでした。列の順番をご確認ください。'); return false; }
+  var saved=storeBookRestore(rows,state||payload());
+  if(!saved)return false;
   dsMeta={kind:KIND, title:TITLE};
-  if(state){
-    marks={}; (state.marks||[]).forEach(function(id){ marks[String(id)]=1; });
-    miss=state.miss||{}; groups=state.groups||[]; gm=state.gm||{}; edits=state.edits||{};
-    custom=state.custom||[]; customSeq=state.customSeq||0; fixSeq(); masks=state.masks||{};
-    entryVisibility=cleanVisibility(state.entryVisibility);
-    persist();
-  }
+  dlgId=null; REVEAL={}; applyBackupState(saved);
   prep(rows); syncMiss(); refreshGroupSel(); updateSub(); render();
   return true;
 }
 function doExport(){
-  var d={app:'eigo', kind:KIND, title:TITLE, ts:Date.now(),
-         rows:BOOK.map(function(r){ return IS_SOKU?{id:r.id,n:r.n,t:r.t,no:r.no,en:r._oen,jp:r._ojp}
-                                                  :{id:r.id,no:r.no,en:r._oen,jp:r._ojp,s:r.s}; }),
-         state:payload()};
-  var blob=new Blob([JSON.stringify(d)],{type:'application/json'});
-  var a=document.createElement('a'); a.href=URL.createObjectURL(blob);
-  a.download=KIND+'-backup-'+new Date().toISOString().slice(0,10)+'.json';
-  document.body.appendChild(a); a.click();
-  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },0);
+  flushEdit();
+  if(!DATA.length){alert('単語を取り込んでからバックアップを書き出してください。');return;}
+  downloadBookBackup(BOOK,payload());
 }
-function handleFile(f, wantRows){
-  var rd=new FileReader();
-  rd.onload=function(){
-    var txt=String(rd.result), obj=null;
-    try{ var m=txt.match(/=\s*(\{[\s\S]*\})\s*;?\s*$/); obj=JSON.parse(m?m[1]:txt); }catch(e){ obj=null; }
-    if(obj && (obj.rows || obj.marks || obj.state)){
-      var st=obj.state||((obj.marks||obj.miss||obj.groups)?obj:null);
-      if(obj.kind && obj.kind!==KIND && !confirm('このファイルは「'+(obj.title||obj.kind)+'」用のようです。取り込みますか？')) return;
-      if(obj.rows && obj.rows.length){ if(applyDataset(obj.rows, obj, st)) alert('取り込みました。'+obj.rows.length+'件'); }
-      else if(st){ marks={}; (st.marks||[]).forEach(function(id){ marks[String(id)]=1; });
-        miss=st.miss||{}; groups=st.groups||[]; gm=st.gm||{}; edits=st.edits||{};
-        custom=st.custom||[]; customSeq=st.customSeq||0; fixSeq(); masks=st.masks||{};
-        entryVisibility=cleanVisibility(st.entryVisibility);
-        rebuildData(); persist(); syncMiss(); refreshGroupSel(); updateSub(); render();
-        alert('記録を戻しました。★'+markCount()+'件'); }
-      closeSheet(); return;
+function handleFile(f){
+  f.text().then(function(text){
+    if(/\.(json|js)$/i.test(f.name)||/^\s*(\{|window\.__SAVE_)/.test(text)){
+      try{
+        var backup=decodeBookBackup(text,f.name,payload());
+        if(!confirmBookRestore(backup,!!DATA.length))return;
+        if(applyDataset(backup.rows||backupRows(BOOK),backup.state)){
+          closeSheet(); alert('バックアップを読み込みました。'+DATA.length+'件');
+        }
+      }catch(e){ alert('読み込めませんでした。'+(e instanceof SyntaxError?'JSON形式のバックアップを選んでください。':e.message)); }
+      return;
     }
-    var rows=parsePaste(txt);
-    if(applyDataset(rows, null, null)){ alert('取り込みました。'+rows.length+'件'); closeSheet(); }
-  };
-  rd.readAsText(f);
+    var rows=parsePaste(text);
+    if(applyDataset(rows,null)){ alert('取り込みました。'+rows.length+'件'); closeSheet(); }
+  }).catch(function(){ alert('ファイルを開けませんでした。'); });
 }
 
 /* ================= 操作 ================= */
@@ -2141,7 +2256,7 @@ ovl.addEventListener('click', function(e){
   if(m==='pickfile'){ document.getElementById('impfile').click(); return; }
   if(m==='dopaste'){
     var rows=parsePaste(document.getElementById('pastebox').value);
-    if(applyDataset(rows,null,null)){ alert('取り込みました。'+rows.length+'件'); closeSheet(); }
+    if(applyDataset(rows,null)){ alert('取り込みました。'+rows.length+'件'); closeSheet(); }
     return;
   }
   if(m==='clearmark'){ if(!markCount()) return;
@@ -2231,15 +2346,17 @@ function updateSub(){
 
 /* ================= 起動 ================= */
 (function boot(){
-  loadState();
+  var ds=readStoredObject('dataset'), state=readStudyState();
+  if(ds&&ds.state&&ds.state.ts>=(state.ts||0))state=ds.state;
+  backupTimestamp=state.ts||0;
+  applyBackupState(state);
   loadHide(); refreshHideChips();
   andMode=lsGet('andMode','0')==='1';
   andBtn.textContent='順不同 '+(andMode?'ON':'OFF'); andBtn.classList.toggle('active',andMode);
   sortMode=lsGet('sort','def'); sortSel.value=sortMode;
   visibilityMode=lsGet('visibilityMode','all');
   themeBtn.textContent=document.documentElement.getAttribute('data-theme')==='dark'?'☀':'🌙';
-  var raw=lsGet('dataset','');
-  if(raw){ try{ var ds=JSON.parse(raw); dsMeta=ds; prep(ds.rows||[]); }catch(e){} }
+  if(ds){dsMeta=ds;prep(ds.rows||[]);}
   var view=loadView(); refreshVisibilityMode();
   refreshGroupSel(); updateSub();
   if(!DATA.length){
